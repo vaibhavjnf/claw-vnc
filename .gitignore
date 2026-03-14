@@ -1,0 +1,13 @@
+node_modules/
+.env
+/tmp/
+*.log
+.DS_Store
+public/novnc/tests/
+public/novnc/docs/
+public/novnc/po/
+public/novnc/utils/
+public/novnc/snap/
+public/novnc/.github/
+public/novnc/eslint.config.mjs
+public/novnc/karma.conf.cjs
