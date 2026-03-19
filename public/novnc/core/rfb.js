@@ -569,10 +569,10 @@ export default class RFB extends EventTargetMixin {
             }
 
             if (this._sock.readyState === 'open') {
-                // FIXME: _socketOpen() can in theory call _fail(), which
-                //        isn't allowed this early, but I'm not sure that can
-                //        happen without a bug messing up our state variables
                 this._socketOpen();
+                if (this._rfbConnectionState !== 'connecting') {
+                    return;
+                }
             }
         }
 
