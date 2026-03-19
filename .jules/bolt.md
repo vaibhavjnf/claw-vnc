@@ -1,0 +1,3 @@
+## 2026-03-19 - Reduce inner loop calculations inside TightVNC decoder
+**Learning:** In a highly iterated inner pixel loop (e.g., tight.js `_monoRect`), converting array lookups inside the loop (e.g., `palette[(data[y * w + x] >> b & 1) * 3]`) into pre-calculated constant variables (`bgR`, `bgG`, etc.) combined with a sequential data pointer `dataPtr` and a sequential byte array index pointer `dp += 4` drastically eliminates redundant math operations (modulo, multiplication).
+**Action:** Always extract invariant calculations out of deeply nested `x/y` pixel scanning loops in decoders/renderers to maximize tight-loop performance.
