@@ -173,7 +173,9 @@ export class Localizer {
                                            "OPTION", "TRACK"])) {
                     translateAttribute(elem, "label");
                 }
-                // FIXME: Should update "lang"
+                if (elem.hasAttribute("lang")) {
+                    elem.setAttribute("lang", self.language);
+                }
                 if (elem.hasAttribute("placeholder") &&
                     isAnyOf(elem.tagName, ["INPUT", "TEXTAREA"])) {
                     translateAttribute(elem, "placeholder");
