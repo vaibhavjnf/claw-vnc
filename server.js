@@ -220,58 +220,66 @@ vncWss.on('connection', (ws) => {
     if (!dead && ws.readyState === WebSocket.OPEN) ws.send(buf);
   }
 
-  function processTcp() {
-    while (true) {
-      if (phase === 'srv_version') {
-        if (tcpBuf.length < 12) break;
-        tcp.write(Buffer.from('RFB 003.008\n'));
-        tcpBuf = tcpBuf.slice(12);
-        phase  = 'srv_sectypes';
-
-      } else if (phase === 'srv_sectypes') {
-        if (tcpBuf.length < 1) break;
-        const n = tcpBuf[0];
-        if (tcpBuf.length < 1 + n) break;
-        const types = [...tcpBuf.slice(1, 1 + n)];
-        tcpBuf = tcpBuf.slice(1 + n);
-        console.log('[vnc] server security types:', types);
-        if (types.includes(2)) {
-          tcp.write(Buffer.from([2]));
-          phase = 'srv_challenge';
-        } else if (types.includes(1)) {
-          tcp.write(Buffer.from([1]));
-          phase = 'srv_authok';
-          sendNoAuthToNoVNC();
-        } else {
-          cleanup(`no supported security type in [${types}]`); return;
-        }
-
-      } else if (phase === 'srv_challenge') {
-        if (tcpBuf.length < 16) break;
-        const challenge = tcpBuf.slice(0, 16);
-        tcpBuf = tcpBuf.slice(16);
-        tcp.write(vncDesEncrypt(VNC_PASSWORD, challenge));
-        phase = 'srv_authresult';
-
-      } else if (phase === 'srv_authresult') {
-        if (tcpBuf.length < 4) break;
-        const result = tcpBuf.readUInt32BE(0);
-        tcpBuf = tcpBuf.slice(4);
-        if (result !== 0) {
-          cleanup(`VNC auth failed (result=${result})`); return;
-        }
-        console.log('[vnc] authenticated');
+  const tcpHandlers = {
+    srv_version: () => {
+      if (tcpBuf.length < 12) return false;
+      tcp.write(Buffer.from('RFB 003.008\n'));
+      tcpBuf = tcpBuf.slice(12);
+      phase = 'srv_sectypes';
+      return true;
+    },
+    srv_sectypes: () => {
+      if (tcpBuf.length < 1) return false;
+      const n = tcpBuf[0];
+      if (tcpBuf.length < 1 + n) return false;
+      const types = [...tcpBuf.slice(1, 1 + n)];
+      tcpBuf = tcpBuf.slice(1 + n);
+      console.log('[vnc] server security types:', types);
+      if (types.includes(2)) {
+        tcp.write(Buffer.from([2]));
+        phase = 'srv_challenge';
+      } else if (types.includes(1)) {
+        tcp.write(Buffer.from([1]));
         phase = 'srv_authok';
         sendNoAuthToNoVNC();
-
-      } else if (phase === 'proxy') {
-        if (tcpBuf.length === 0) break;
-        wsSend(tcpBuf);
-        tcpBuf = Buffer.alloc(0);
-        break;
       } else {
-        break;
+        cleanup(`no supported security type in [${types}]`);
+        return false;
       }
+      return true;
+    },
+    srv_challenge: () => {
+      if (tcpBuf.length < 16) return false;
+      const challenge = tcpBuf.slice(0, 16);
+      tcpBuf = tcpBuf.slice(16);
+      tcp.write(vncDesEncrypt(VNC_PASSWORD, challenge));
+      phase = 'srv_authresult';
+      return true;
+    },
+    srv_authresult: () => {
+      if (tcpBuf.length < 4) return false;
+      const result = tcpBuf.readUInt32BE(0);
+      tcpBuf = tcpBuf.slice(4);
+      if (result !== 0) {
+        cleanup(`VNC auth failed (result=${result})`);
+        return false;
+      }
+      console.log('[vnc] authenticated');
+      phase = 'srv_authok';
+      sendNoAuthToNoVNC();
+      return true;
+    },
+    proxy: () => {
+      if (tcpBuf.length === 0) return false;
+      wsSend(tcpBuf);
+      tcpBuf = Buffer.alloc(0);
+      return false; // Break loop
+    }
+  };
+
+  function processTcp() {
+    while (!dead && phase in tcpHandlers) {
+      if (!tcpHandlers[phase]()) break;
     }
   }
 
@@ -282,32 +290,36 @@ vncWss.on('connection', (ws) => {
     processWs();
   }
 
+  const wsHandlers = {
+    ws_version: () => {
+      if (wsBuf.length < 12) return false;
+      wsBuf = wsBuf.slice(12);
+      wsPhase = 'ws_secselect';
+      return true;
+    },
+    ws_secselect: () => {
+      if (wsBuf.length < 1) return false;
+      wsBuf = wsBuf.slice(1);
+      wsPhase = 'ws_secresult';
+      wsSend(Buffer.from([0, 0, 0, 0]));
+      return true;
+    },
+    ws_secresult: () => {
+      if (wsBuf.length < 1) return false;
+      const clientInit = wsBuf.slice(0, 1);
+      wsBuf = wsBuf.slice(1);
+      wsPhase = 'proxy';
+      phase = 'proxy';
+      tcp.write(clientInit);
+      if (wsBuf.length > 0) { tcp.write(wsBuf); wsBuf = Buffer.alloc(0); }
+      if (tcpBuf.length > 0) { wsSend(tcpBuf); tcpBuf = Buffer.alloc(0); }
+      return false; // Break loop
+    }
+  };
+
   function processWs() {
-    while (true) {
-      if (wsPhase === 'ws_version') {
-        if (wsBuf.length < 12) break;
-        wsBuf   = wsBuf.slice(12);
-        wsPhase = 'ws_secselect';
-
-      } else if (wsPhase === 'ws_secselect') {
-        if (wsBuf.length < 1) break;
-        wsBuf   = wsBuf.slice(1);
-        wsPhase = 'ws_secresult';
-        wsSend(Buffer.from([0, 0, 0, 0]));
-
-      } else if (wsPhase === 'ws_secresult') {
-        if (wsBuf.length < 1) break;
-        const clientInit = wsBuf.slice(0, 1);
-        wsBuf   = wsBuf.slice(1);
-        wsPhase = 'proxy';
-        phase   = 'proxy';
-        tcp.write(clientInit);
-        if (wsBuf.length > 0) { tcp.write(wsBuf); wsBuf = Buffer.alloc(0); }
-        if (tcpBuf.length > 0) { wsSend(tcpBuf); tcpBuf = Buffer.alloc(0); }
-        break;
-      } else {
-        break;
-      }
+    while (!dead && wsPhase in wsHandlers) {
+      if (!wsHandlers[wsPhase]()) break;
     }
   }
 
@@ -516,39 +528,47 @@ function makeTcpVncProxy(clientSock) {
     if (!dead) { try { clientSock.write(buf); } catch (e) { cleanup(`write error: ${e.message}`); } }
   }
 
+  const tcpHandlers = {
+    srv_version: () => {
+      if (tcpBuf.length < 12) return false;
+      tcp.write(Buffer.from('RFB 003.008\n'));
+      tcpBuf = tcpBuf.slice(12); phase = 'srv_sectypes';
+      return true;
+    },
+    srv_sectypes: () => {
+      if (tcpBuf.length < 1) return false;
+      const n = tcpBuf[0];
+      if (tcpBuf.length < 1 + n) return false;
+      const types = [...tcpBuf.slice(1, 1 + n)];
+      tcpBuf = tcpBuf.slice(1 + n);
+      if (types.includes(2)) { tcp.write(Buffer.from([2])); phase = 'srv_challenge'; }
+      else if (types.includes(1)) { tcp.write(Buffer.from([1])); phase = 'srv_authok'; sendHandshakeToClient(); }
+      else { cleanup(`no supported security type [${types}]`); return false; }
+      return true;
+    },
+    srv_challenge: () => {
+      if (tcpBuf.length < 16) return false;
+      tcp.write(vncDesEncrypt(VNC_PASSWORD, tcpBuf.slice(0, 16)));
+      tcpBuf = tcpBuf.slice(16); phase = 'srv_authresult';
+      return true;
+    },
+    srv_authresult: () => {
+      if (tcpBuf.length < 4) return false;
+      const result = tcpBuf.readUInt32BE(0); tcpBuf = tcpBuf.slice(4);
+      if (result !== 0) { cleanup(`VNC auth failed (result=${result})`); return false; }
+      console.log('[vnc-tcp] authenticated');
+      phase = 'srv_authok'; sendHandshakeToClient();
+      return true;
+    },
+    proxy: () => {
+      if (tcpBuf.length === 0) return false;
+      toClient(tcpBuf); tcpBuf = Buffer.alloc(0); return false;
+    }
+  };
+
   function processTcp() {
-    while (true) {
-      if (phase === 'srv_version') {
-        if (tcpBuf.length < 12) break;
-        tcp.write(Buffer.from('RFB 003.008\n'));
-        tcpBuf = tcpBuf.slice(12); phase = 'srv_sectypes';
-
-      } else if (phase === 'srv_sectypes') {
-        if (tcpBuf.length < 1) break;
-        const n = tcpBuf[0];
-        if (tcpBuf.length < 1 + n) break;
-        const types = [...tcpBuf.slice(1, 1 + n)];
-        tcpBuf = tcpBuf.slice(1 + n);
-        if (types.includes(2)) { tcp.write(Buffer.from([2])); phase = 'srv_challenge'; }
-        else if (types.includes(1)) { tcp.write(Buffer.from([1])); phase = 'srv_authok'; sendHandshakeToClient(); }
-        else { cleanup(`no supported security type [${types}]`); return; }
-
-      } else if (phase === 'srv_challenge') {
-        if (tcpBuf.length < 16) break;
-        tcp.write(vncDesEncrypt(VNC_PASSWORD, tcpBuf.slice(0, 16)));
-        tcpBuf = tcpBuf.slice(16); phase = 'srv_authresult';
-
-      } else if (phase === 'srv_authresult') {
-        if (tcpBuf.length < 4) break;
-        const result = tcpBuf.readUInt32BE(0); tcpBuf = tcpBuf.slice(4);
-        if (result !== 0) { cleanup(`VNC auth failed (result=${result})`); return; }
-        console.log('[vnc-tcp] authenticated');
-        phase = 'srv_authok'; sendHandshakeToClient();
-
-      } else if (phase === 'proxy') {
-        if (tcpBuf.length === 0) break;
-        toClient(tcpBuf); tcpBuf = Buffer.alloc(0); break;
-      } else { break; }
+    while (!dead && phase in tcpHandlers) {
+      if (!tcpHandlers[phase]()) break;
     }
   }
 
@@ -603,24 +623,32 @@ function makeTcpVncProxy(clientSock) {
     }
   }
 
+  const clientHandlers = {
+    c_version: () => {
+      if (clientBuf.length < 12) return false;
+      clientBuf = clientBuf.slice(12); cPhase = 'c_secselect';
+      return true;
+    },
+    c_secselect: () => {
+      if (clientBuf.length < 1) return false;
+      clientBuf = clientBuf.slice(1); cPhase = 'c_secresult';
+      toClient(Buffer.from([0, 0, 0, 0]));
+      return true;
+    },
+    c_secresult: () => {
+      if (clientBuf.length < 1) return false;
+      tcp.write(clientBuf.slice(0, 1));
+      clientBuf = clientBuf.slice(1);
+      cPhase = 'proxy'; phase = 'proxy';
+      drainClientProxy();
+      if (tcpBuf.length > 0) { toClient(tcpBuf); tcpBuf = Buffer.alloc(0); }
+      return false; // Break loop
+    }
+  };
+
   function processClient() {
-    while (true) {
-      if (cPhase === 'c_version') {
-        if (clientBuf.length < 12) break;
-        clientBuf = clientBuf.slice(12); cPhase = 'c_secselect';
-      } else if (cPhase === 'c_secselect') {
-        if (clientBuf.length < 1) break;
-        clientBuf = clientBuf.slice(1); cPhase = 'c_secresult';
-        toClient(Buffer.from([0, 0, 0, 0]));
-      } else if (cPhase === 'c_secresult') {
-        if (clientBuf.length < 1) break;
-        tcp.write(clientBuf.slice(0, 1));
-        clientBuf = clientBuf.slice(1);
-        cPhase = 'proxy'; phase = 'proxy';
-        drainClientProxy();
-        if (tcpBuf.length > 0) { toClient(tcpBuf); tcpBuf = Buffer.alloc(0); }
-        break;
-      } else { break; }
+    while (!dead && cPhase in clientHandlers) {
+      if (!clientHandlers[cPhase]()) break;
     }
   }
 
