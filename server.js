@@ -312,7 +312,15 @@ vncWss.on('connection', (ws) => {
   }
 
   tcp.on('connect', () => console.log('[vnc] TCP :5901 connected'));
-  tcp.on('data', (d) => { tcpBuf = Buffer.concat([tcpBuf, d]); processTcp(); });
+  tcp.on('data', (d) => {
+    // ⚡ Bolt: Fast path for VNC proxy data, avoiding Buffer.concat
+    if (phase === 'proxy' && tcpBuf.length === 0) {
+      wsSend(d);
+    } else {
+      tcpBuf = Buffer.concat([tcpBuf, d]);
+      processTcp();
+    }
+  });
   tcp.on('close', () => cleanup('VNC server closed'));
   tcp.on('error', (e) => cleanup(`TCP error: ${e.message}`));
 
@@ -625,12 +633,29 @@ function makeTcpVncProxy(clientSock) {
   }
 
   tcp.on('connect', () => console.log('[vnc-tcp] upstream :5901 connected'));
-  tcp.on('data',  (d) => { tcpBuf = Buffer.concat([tcpBuf, d]); processTcp(); });
+  tcp.on('data',  (d) => {
+    // ⚡ Bolt: Fast path for TCP proxy data, avoiding Buffer.concat
+    if (phase === 'proxy' && tcpBuf.length === 0) {
+      toClient(d);
+    } else {
+      tcpBuf = Buffer.concat([tcpBuf, d]);
+      processTcp();
+    }
+  });
   tcp.on('close', () => cleanup('upstream closed'));
   tcp.on('error', (e) => cleanup(`upstream error: ${e.message}`));
 
   clientSock.on('data', (d) => {
-    if (cPhase === 'proxy') { clientBuf = Buffer.concat([clientBuf, d]); drainClientProxy(); }
+    if (cPhase === 'proxy') {
+      // ⚡ Bolt: Fast path for TCP proxy client data
+      if (clientBuf.length === 0) {
+        clientBuf = d;
+        drainClientProxy();
+      } else {
+        clientBuf = Buffer.concat([clientBuf, d]);
+        drainClientProxy();
+      }
+    }
     else { clientBuf = Buffer.concat([clientBuf, d]); processClient(); }
   });
   clientSock.on('close', () => cleanup('client disconnected'));
