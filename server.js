@@ -165,13 +165,13 @@ app.get('/api/files/read', (req, res) => {
 });
 
 // File upload via multipart — simple raw body upload
-app.put('/api/files/upload', express.raw({ type: '*/*', limit: '50mb' }), (req, res) => {
+app.put('/api/files/upload', express.raw({ type: '*/*', limit: '50mb' }), async (req, res) => {
   const filePath = req.query.path;
   if (!filePath) return res.status(400).json({ error: 'path required' });
   const absPath = path.resolve(filePath);
   try {
-    fs.mkdirSync(path.dirname(absPath), { recursive: true });
-    fs.writeFileSync(absPath, req.body);
+    await fs.promises.mkdir(path.dirname(absPath), { recursive: true });
+    await fs.promises.writeFile(absPath, req.body);
     res.json({ ok: true, path: absPath, size: req.body.length });
   } catch (e) {
     res.status(400).json({ error: e.message });
