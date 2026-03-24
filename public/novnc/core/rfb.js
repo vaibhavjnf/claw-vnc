@@ -569,10 +569,10 @@ export default class RFB extends EventTargetMixin {
             }
 
             if (this._sock.readyState === 'open') {
-                // FIXME: _socketOpen() can in theory call _fail(), which
-                //        isn't allowed this early, but I'm not sure that can
-                //        happen without a bug messing up our state variables
                 this._socketOpen();
+                if (this._rfbConnectionState !== 'connecting') {
+                    return;
+                }
             }
         }
 
@@ -2537,13 +2537,25 @@ export default class RFB extends EventTargetMixin {
         }
 
         // Filter out unsupported flags
-        // FIXME: support syncNext
-        flags &= (1<<0) | (1<<1);
+        flags &= (1<<0) | (1<<1) | (1<<2);
 
         // BlockBefore and BlockAfter are automatically handled by
         // the fact that we process each incoming message
         // synchronuosly.
         RFB.messages.clientFence(this._sock, flags, payload);
+
+        if ((flags & (1<<2)) && this._display.pending()) {
+            this._flushing = true;
+            this._display.flush()
+                .then(() => {
+                    this._flushing = false;
+                    // Resume processing
+                    if (!this._sock.rQwait("message", 1)) {
+                        this._handleMessage();
+                    }
+                });
+            return false;
+        }
 
         return true;
     }

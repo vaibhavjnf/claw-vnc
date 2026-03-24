@@ -105,11 +105,11 @@ export default class GestureHandler {
 
         for (let i = 0; i < e.changedTouches.length; i++) {
             let touch = e.changedTouches[i];
-            fn.call(this, touch.identifier, touch.clientX, touch.clientY);
+            fn.call(this, touch.identifier, touch.clientX, touch.clientY, touch.screenX, touch.screenY, touch.pageX, touch.pageY);
         }
     }
 
-    _touchStart(id, x, y) {
+    _touchStart(id, clientX, clientY, screenX, screenY, pageX, pageY) {
         // Ignore any new touches if there is already an active gesture,
         // or we're in a cleanup state
         if (this._hasDetectedGesture() || (this._state === GH_NOGESTURE)) {
@@ -138,10 +138,18 @@ export default class GestureHandler {
             id: id,
             started: Date.now(),
             active: true,
-            firstX: x,
-            firstY: y,
-            lastX: x,
-            lastY: y,
+            firstX: clientX,
+            firstY: clientY,
+            lastX: clientX,
+            lastY: clientY,
+            firstScreenX: screenX,
+            firstScreenY: screenY,
+            lastScreenX: screenX,
+            lastScreenY: screenY,
+            firstPageX: pageX,
+            firstPageY: pageY,
+            lastPageX: pageX,
+            lastPageY: pageY,
             angle: 0
         });
 
@@ -164,7 +172,7 @@ export default class GestureHandler {
         }
     }
 
-    _touchMove(id, x, y) {
+    _touchMove(id, clientX, clientY, screenX, screenY, pageX, pageY) {
         let touch = this._tracked.find(t => t.id === id);
 
         // If this is an update for a touch we're not tracking, ignore it
@@ -173,11 +181,15 @@ export default class GestureHandler {
         }
 
         // Update the touches last position with the event coordinates
-        touch.lastX = x;
-        touch.lastY = y;
+        touch.lastX = clientX;
+        touch.lastY = clientY;
+        touch.lastScreenX = screenX;
+        touch.lastScreenY = screenY;
+        touch.lastPageX = pageX;
+        touch.lastPageY = pageY;
 
-        let deltaX = x - touch.firstX;
-        let deltaY = y - touch.firstY;
+        let deltaX = clientX - touch.firstX;
+        let deltaY = clientY - touch.firstY;
 
         // Update angle when the touch has moved
         if ((touch.firstX !== touch.lastX) ||
@@ -249,7 +261,7 @@ export default class GestureHandler {
         this._pushEvent('gesturemove');
     }
 
-    _touchEnd(id, x, y) {
+    _touchEnd(id, clientX, clientY, screenX, screenY, pageX, pageY) {
         // Check if this is an ignored touch
         if (this._ignored.indexOf(id) !== -1) {
             // Remove this touch from ignored
@@ -457,8 +469,10 @@ export default class GestureHandler {
 
         detail['clientX'] = pos.x;
         detail['clientY'] = pos.y;
-
-        // FIXME: other coordinates?
+        detail['screenX'] = pos.screenX;
+        detail['screenY'] = pos.screenY;
+        detail['pageX'] = pos.pageX;
+        detail['pageY'] = pos.pageY;
 
         // Some gestures also have a magnitude
         if (this._state === GH_PINCH) {
@@ -513,18 +527,36 @@ export default class GestureHandler {
 
         let size = this._tracked.length;
         let fx = 0, fy = 0, lx = 0, ly = 0;
+        let fsx = 0, fsy = 0, lsx = 0, lsy = 0;
+        let fpx = 0, fpy = 0, lpx = 0, lpy = 0;
 
         for (let i = 0; i < this._tracked.length; i++) {
             fx += this._tracked[i].firstX;
             fy += this._tracked[i].firstY;
             lx += this._tracked[i].lastX;
             ly += this._tracked[i].lastY;
+            fsx += this._tracked[i].firstScreenX;
+            fsy += this._tracked[i].firstScreenY;
+            lsx += this._tracked[i].lastScreenX;
+            lsy += this._tracked[i].lastScreenY;
+            fpx += this._tracked[i].firstPageX;
+            fpy += this._tracked[i].firstPageY;
+            lpx += this._tracked[i].lastPageX;
+            lpy += this._tracked[i].lastPageY;
         }
 
         return { first: { x: fx / size,
-                          y: fy / size },
+                          y: fy / size,
+                          screenX: fsx / size,
+                          screenY: fsy / size,
+                          pageX: fpx / size,
+                          pageY: fpy / size },
                  last: { x: lx / size,
-                         y: ly / size } };
+                         y: ly / size,
+                         screenX: lsx / size,
+                         screenY: lsy / size,
+                         pageX: lpx / size,
+                         pageY: lpy / size } };
     }
 
     _getAverageMovement() {

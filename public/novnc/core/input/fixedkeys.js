@@ -36,7 +36,17 @@ export default {
     'ShiftLeft':        'Shift',
     'ShiftRight':       'Shift',
     'Tab':              'Tab',
-    // FIXME: Japanese/Korean keys
+
+// Japanese and Korean keyboards
+
+    'Convert':          'Convert',
+    'KanaMode':         'KanaMode',
+    'Lang1':            'HangulMode',
+    'Lang2':            'HanjaMode',
+    'Lang3':            'Katakana',
+    'Lang4':            'Hiragana',
+    'Lang5':            'ZenkakuHankaku',
+    'NonConvert':       'NonConvert',
 
 // 3.1.2. Control Pad Section
 
