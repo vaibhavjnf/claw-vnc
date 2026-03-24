@@ -238,31 +238,54 @@ export default class TightDecoder {
 
     _monoRect(x, y, width, height, data, palette, display) {
         // Convert indexed (palette based) image data to RGB
-        // TODO: reduce number of calculations inside loop
         const dest = this._getScratchBuffer(width * height * 4);
-        const w = Math.floor((width + 7) / 8);
         const w1 = Math.floor(width / 8);
 
+        const bgR = palette[0];
+        const bgG = palette[1];
+        const bgB = palette[2];
+        const fgR = palette[3];
+        const fgG = palette[4];
+        const fgB = palette[5];
+
+        let dp = 0;
+        let dataPtr = 0;
+
         for (let y = 0; y < height; y++) {
-            let dp, sp, x;
+            let x;
             for (x = 0; x < w1; x++) {
+                const bits = data[dataPtr++];
                 for (let b = 7; b >= 0; b--) {
-                    dp = (y * width + x * 8 + 7 - b) * 4;
-                    sp = (data[y * w + x] >> b & 1) * 3;
-                    dest[dp]     = palette[sp];
-                    dest[dp + 1] = palette[sp + 1];
-                    dest[dp + 2] = palette[sp + 2];
+                    if ((bits >> b) & 1) {
+                        dest[dp]     = fgR;
+                        dest[dp + 1] = fgG;
+                        dest[dp + 2] = fgB;
+                    } else {
+                        dest[dp]     = bgR;
+                        dest[dp + 1] = bgG;
+                        dest[dp + 2] = bgB;
+                    }
                     dest[dp + 3] = 255;
+                    dp += 4;
                 }
             }
 
-            for (let b = 7; b >= 8 - width % 8; b--) {
-                dp = (y * width + x * 8 + 7 - b) * 4;
-                sp = (data[y * w + x] >> b & 1) * 3;
-                dest[dp]     = palette[sp];
-                dest[dp + 1] = palette[sp + 1];
-                dest[dp + 2] = palette[sp + 2];
-                dest[dp + 3] = 255;
+            const extraBits = width % 8;
+            if (extraBits > 0) {
+                const bits = data[dataPtr++];
+                for (let b = 7; b >= 8 - extraBits; b--) {
+                    if ((bits >> b) & 1) {
+                        dest[dp]     = fgR;
+                        dest[dp + 1] = fgG;
+                        dest[dp + 2] = fgB;
+                    } else {
+                        dest[dp]     = bgR;
+                        dest[dp + 1] = bgG;
+                        dest[dp + 2] = bgB;
+                    }
+                    dest[dp + 3] = 255;
+                    dp += 4;
+                }
             }
         }
 
